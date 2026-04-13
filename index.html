@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reaction Time Task</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; overflow: hidden; background-color: #f0f0f0; }
+        #ui-layer { text-align: center; z-index: 10; background: white; padding: 2rem; border-radius: 8px; shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        #game-canvas { position: absolute; top: 0; left: 0; cursor: crosshair; display: none; }
+        .hidden { display: none !important; }
+        #chart-container { width: 80vw; max-width: 800px; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="welcome-screen">
+            <h1>Reaction Time Task</h1>
+            <p>Click the circles as fast as you can. There are 10 trials.</p>
+            <input type="text" id="participant-id" placeholder="Enter Participant ID">
+            <button id="start-btn">Start Task</button>
+        </div>
+
+        <div id="results-screen" class="hidden">
+            <h2>Results</h2>
+            <p id="user-average"></p>
+            <div id="chart-container">
+                <canvas id="rtChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="game-canvas"></canvas>
+
+    <script>
+        // CONFIGURATION
+        const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzH7koLLc-jDA9EBjc6NgpF0Vt-kgp9G1mB8M4wXmCleA1PX7sMKhtsJIEKDjWZrZ4OmA/exec";
+        
+        // State Variables
+        let participantId = "";
+        let trials = [];
+        const maxTrials = 10; [cite: 33]
+        let startTime;
+        let canvas = document.getElementById('game-canvas');
+        let ctx = canvas.getContext('2d');
+        let currentCircle = { x: 0, y: 0, r: 50 }; [cite: 30]
+
+        // Initialize Task
+        document.getElementById('start-btn').addEventListener('click', () => {
+            const inputId = document.getElementById('participant-id').value.trim();
+            // Assign random ID if blank 
+            participantId = inputId || "User_" + Math.random().toString(36).substr(2, 5);
+            
+            document.getElementById('welcome-screen').classList.add('hidden');
+            canvas.style.display = 'block';
+            resizeCanvas();
+            startTrial();
+        });
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+
+        function startTrial() {
+            if (trials.length >= maxTrials) {
+                endExperiment();
+                return;
+            }
+
+            // Random position logic [cite: 30]
+            currentCircle.x = Math.random() * (canvas.width - 100) + 50;
+            currentCircle.y = Math.random() * (canvas.height - 100) + 50;
+
+            // Wait 500ms before showing circle [cite: 32]
+            setTimeout(() => {
+                drawCircle();
+                startTime = performance.now();
+            }, 500);
+        }
+
+        function drawCircle() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.beginPath();
+            ctx.arc(currentCircle.x, currentCircle.y, currentCircle.r, 0, Math.PI * 2);
+            ctx.fillStyle = "#ff4757";
+            ctx.fill();
+            ctx.closePath();
+        }
+
+        canvas.addEventListener('click', (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            // Check if click is inside circle
+            const dist = Math.sqrt((mouseX - currentCircle.x)**2 + (mouseY - currentCircle.y)**2);
+            
+            if (dist < currentCircle.r && startTime) {
+                const rt = Math.round(performance.now() - startTime); [cite: 31]
+                trials.push({
+                    Participant_ID: participantId,
+                    Trial_Number: trials.length + 1,
+                    Reaction_Time: rt
+                });
+                
+                startTime = null; // Prevent double clicks
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                startTrial(); [cite: 32]
+            }
+        });
+
+        async function endExperiment() {
+            canvas.style.display = 'none';
+            document.getElementById('results-screen').classList.remove('hidden');
+
+            // Data Submission (POST) [cite: 34]
+            try {
+                await fetch(WEB_APP_URL, {
+                    method: "POST",
+                    mode: "no-cors", // Required for Google Apps Script POST
+                    cache: "no-cache",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(trials)
+                });
+                console.log("Data sent to Sheet");
+            } catch (e) { console.error("Post failed", e); }
+
+            showVisualization();
+        }
+
+        async function showVisualization() {
+            // Calculate current average [cite: 40]
+            const userAvg = trials.reduce((a, b) => a + b.Reaction_Time, 0) / trials.length;
+            document.getElementById('user-average').innerText = `Your average reaction time: ${Math.round(userAvg)}ms`;
+
+            // GET historical data [cite: 41]
+            let historicalData = [];
+            try {
+                const response = await fetch(WEB_APP_URL);
+                historicalData = await response.json();
+            } catch (e) { console.error("Get failed", e); }
+
+            // Render Histogram using Chart.js [cite: 38, 42, 43]
+            const ctxChart = document.getElementById('rtChart').getContext('2d');
+            new Chart(ctxChart, {
+                type: 'bar',
+                data: {
+                    labels: historicalData.map((_, i) => i),
+                    datasets: [{
+                        label: 'All Historical Reaction Times (ms)',
+                        data: historicalData,
+                        backgroundColor: 'rgba(54, 162, 235, 0.5)'
+                    },
+                    {
+                        label: 'Your Average',
+                        data: Array(historicalData.length).fill(userAvg),
+                        type: 'line',
+                        borderColor: 'red',
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        fill: false
+                    }]
+                },
+                options: {
+                    scales: { y: { beginAtZero: true } }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
